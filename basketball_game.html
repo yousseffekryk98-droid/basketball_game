@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Basketball Game</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #111827; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; padding: 20px; font-family: system-ui, sans-serif; }
+  #game-container { width: 100%; max-width: 680px; }
+  #canvas { width: 100%; border-radius: 12px; display: block; cursor: crosshair; border: 1px solid #2a3a5a; }
+  #ui { display: flex; align-items: center; justify-content: space-between; padding: 10px 4px 4px; }
+  .score-box { text-align: center; }
+  .score-label { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.08em; }
+  .score-val { font-size: 28px; font-weight: 500; color: #fff; line-height: 1.1; }
+  #timer-box { text-align: center; }
+  #timer { font-size: 22px; font-weight: 500; color: #fff; }
+  #period-label { font-size: 11px; color: #888; }
+  #msg { text-align: center; font-size: 13px; color: #aaa; min-height: 20px; padding: 4px 0; }
+  #controls { display: flex; gap: 8px; justify-content: center; padding: 4px 0 8px; }
+  button { font-size: 13px; padding: 6px 18px; border-radius: 8px; border: 1px solid #444; background: transparent; color: #ddd; cursor: pointer; transition: background 0.15s; }
+  button:hover { background: #2a2a2a; }
+  #power-bar-wrap { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  #power-bar-wrap label { font-size: 12px; color: #888; white-space: nowrap; }
+  #power-track { flex: 1; height: 6px; background: #222; border-radius: 3px; border: 1px solid #333; overflow: hidden; }
+  #power-fill { height: 100%; width: 0%; background: #3B6D11; border-radius: 3px; transition: width 0.05s, background 0.05s; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="canvas" width="680" height="360"></canvas>
+  <div id="ui">
+    <div class="score-box"><div class="score-label">You</div><div class="score-val" id="p1score">0</div></div>
+    <div id="timer-box"><div id="timer">60</div><div id="period-label">seconds left</div></div>
+    <div class="score-box"><div class="score-label">CPU</div><div class="score-val" id="p2score">0</div></div>
+  </div>
+  <div id="msg">Click &amp; drag on the ball to shoot — pull back to aim!</div>
+  <div id="power-bar-wrap">
+    <label>Power</label>
+    <div id="power-track"><div id="power-fill"></div></div>
+  </div>
+  <div id="controls">
+    <button id="btn-start" onclick="startGame()">New Game</button>
+    <button id="btn-pause" onclick="togglePause()" style="display:none">Pause</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const W = 680, H = 360;
+
+const HOOP_COLOR = '#E05C0A';
+const NET_COLOR = '#DDD';
+const BALL_COLOR = '#E8621A';
+
+const HOOP = { x: 570, y: 150, r: 20 };
+const BACKBOARD = { x: 618, y: 110, w: 8, h: 70 };
+const POLE = { x: 638, y: 150, h: 200 };
+
+let state = 'idle';
+let ball = { x: 120, y: 270, vx: 0, vy: 0, r: 18, spin: 0 };
+let dragStart = null;
+let dragCur = null;
+let isDragging = false;
+let ballInFlight = false;
+let scored = false;
+let scoreFlash = 0;
+let missFlash = 0;
+let p1 = 0, p2 = 0;
+let timeLeft = 60;
+let timerInterval = null;
+let paused = false;
+let animId = null;
+let cpuBalls = [];
+let cpuTimer = 0;
+let cpuInterval = 80;
+let lastTs = 0;
+let powerPct = 0;
+let particles = [];
+let crowdY = [];
+for (let i = 0; i < 40; i++) crowdY.push(Math.random() * 10);
+
+function resetBall() {
+  ball.x = 100 + Math.random() * 60;
+  ball.y = 250 + Math.random() * 30;
+  ball.vx = 0; ball.vy = 0; ball.spin = 0;
+  ballInFlight = false;
+  scored = false;
+  isDragging = false;
+  dragStart = null;
+  dragCur = null;
+  powerPct = 0;
+  updatePowerBar(0);
+}
+
+function startGame() {
+  p1 = 0; p2 = 0;
+  timeLeft = 60;
+  paused = false;
+  cpuBalls = [];
+  cpuTimer = 0;
+  particles = [];
+  document.getElementById('p1score').textContent = '0';
+  document.getElementById('p2score').textContent = '0';
+  document.getElementById('timer').textContent = '60';
+  document.getElementById('btn-pause').style.display = '';
+  document.getElementById('msg').textContent = 'Click & drag on the ball to shoot!';
+  resetBall();
+  state = 'playing';
+  clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    if (paused) return;
+    timeLeft--;
+    document.getElementById('timer').textContent = timeLeft;
+    if (timeLeft <= 0) endGame();
+  }, 1000);
+  cancelAnimationFrame(animId);
+  lastTs = 0;
+  animId = requestAnimationFrame(loop);
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btn-pause').textContent = paused ? 'Resume' : 'Pause';
+  if (!paused) { lastTs = 0; animId = requestAnimationFrame(loop); }
+}
+
+function endGame() {
+  clearInterval(timerInterval);
+  state = 'idle';
+  const winner = p1 > p2 ? 'You win! 🏆' : p1 < p2 ? 'CPU wins!' : "It's a tie!";
+  document.getElementById('msg').textContent = `Game over! ${winner} (You ${p1} – CPU ${p2})`;
+  document.getElementById('btn-pause').style.display = 'none';
+  cancelAnimationFrame(animId);
+}
+
+function getScale() {
+  return canvas.getBoundingClientRect().width / W;
+}
+
+function canvasPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  const sc = getScale();
+  const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+  const cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+  return { x: cx / sc, y: cy / sc };
+}
+
+canvas.addEventListener('mousedown', e => {
+  if (state !== 'playing' || paused || ballInFlight) return;
+  const p = canvasPos(e);
+  const dx = p.x - ball.x, dy = p.y - ball.y;
+  if (dx * dx + dy * dy < (ball.r + 10) * (ball.r + 10)) {
+    isDragging = true;
+    dragStart = { x: ball.x, y: ball.y };
+    dragCur = { x: p.x, y: p.y };
+  }
+});
+
+canvas.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  dragCur = canvasPos(e);
+  const dx = dragStart.x - dragCur.x;
+  const dy = dragStart.y - dragCur.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  powerPct = Math.min(1, dist / 120);
+  updatePowerBar(powerPct);
+});
+
+canvas.addEventListener('mouseup', e => {
+  if (!isDragging) return;
+  isDragging = false;
+  shoot(canvasPos(e));
+});
+
+canvas.addEventListener('mouseleave', () => {
+  if (isDragging) { isDragging = false; powerPct = 0; updatePowerBar(0); }
+});
+
+canvas.addEventListener('touchstart', e => { e.preventDefault(); canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: e.touches[0].clientX, clientY: e.touches[0].clientY })); }, { passive: false });
+canvas.addEventListener('touchmove', e => { e.preventDefault(); canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: e.touches[0].clientX, clientY: e.touches[0].clientY })); }, { passive: false });
+canvas.addEventListener('touchend', e => { e.preventDefault(); if (e.changedTouches[0]) canvas.dispatchEvent(new MouseEvent('mouseup', { clientX: e.changedTouches[0].clientX, clientY: e.changedTouches[0].clientY })); }, { passive: false });
+
+function shoot(releasePos) {
+  if (ballInFlight) return;
+  const dx = dragStart.x - releasePos.x;
+  const dy = dragStart.y - releasePos.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist < 5) return;
+  const power = Math.min(dist / 120, 1);
+  ball.vx = dx * 0.22 * power * (1 + power * 0.5);
+  ball.vy = dy * 0.22 * power * (1 + power * 0.5);
+  ball.spin = ball.vx * 0.3;
+  ballInFlight = true;
+  powerPct = 0;
+  updatePowerBar(0);
+}
+
+function updatePowerBar(pct) {
+  const fill = document.getElementById('power-fill');
+  fill.style.width = (pct * 100) + '%';
+  fill.style.background = pct < 0.4 ? '#3B6D11' : pct < 0.75 ? '#BA7517' : '#A32D2D';
+}
+
+function spawnCpuBall() {
+  if (state !== 'playing' || paused) return;
+  const startX = 80 + Math.random() * 100;
+  const startY = 240 + Math.random() * 40;
+  const toX = HOOP.x, toY = HOOP.y;
+  const dist = toX - startX;
+  const randness = (Math.random() - 0.5) * 0.3;
+  const vx = dist * 0.022 + randness * dist * 0.015;
+  const vy = -9.5 - Math.random() * 2.5 + randness * 3;
+  cpuBalls.push({ x: startX, y: startY, vx, vy, r: 14, spin: 0, counted: false });
+}
+
+function checkHoop(bx, by, br, prevX, prevY) {
+  const hx = HOOP.x, hy = HOOP.y, hr = HOOP.r;
+  const rim_left = hx - hr, rim_right = hx + hr;
+  if (prevY <= hy && by >= hy) {
+    if (bx > rim_left + br * 0.3 && bx < rim_right - br * 0.3) return true;
+  }
+  return false;
+}
+
+function spawnParticles(x, y) {
+  for (let i = 0; i < 18; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1.5 + Math.random() * 3;
+    particles.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 1, life: 1, color: ['#E8621A','#F0A050','#FFE080','#E05C0A'][Math.floor(Math.random() * 4)] });
+  }
+}
+
+function loop(ts) {
+  if (paused) return;
+  const dt = lastTs ? Math.min((ts - lastTs) / 16.67, 3) : 1;
+  lastTs = ts;
+
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  drawCourt();
+  drawHoop();
+
+  if (state === 'playing') {
+    cpuTimer += dt;
+    if (cpuTimer >= cpuInterval) {
+      cpuTimer = 0;
+      cpuInterval = 90 + Math.random() * 60;
+      spawnCpuBall();
+    }
+
+    for (let i = cpuBalls.length - 1; i >= 0; i--) {
+      const cb = cpuBalls[i];
+      const prevY = cb.y;
+      cb.vy += 0.38 * dt;
+      cb.x += cb.vx * dt;
+      cb.y += cb.vy * dt;
+      cb.spin += cb.vx * 0.05;
+      if (!cb.counted && checkHoop(cb.x, cb.y, cb.r, cb.x, prevY)) {
+        p2++;
+        cb.counted = true;
+        document.getElementById('p2score').textContent = p2;
+        spawnParticles(cb.x, cb.y);
+      }
+      if (cb.y > H + 30 || cb.x > W + 30) cpuBalls.splice(i, 1);
+      else drawBallAt(cb.x, cb.y, cb.r, cb.spin, '#3B6D11', '#1A3A11');
+    }
+
+    if (ballInFlight) {
+      const prevY = ball.y;
+      ball.vy += 0.42 * dt;
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+      ball.spin += ball.vx * 0.04;
+      if (!scored && checkHoop(ball.x, ball.y, ball.r, ball.x, prevY)) {
+        p1++;
+        scored = true;
+        scoreFlash = 60;
+        document.getElementById('p1score').textContent = p1;
+        document.getElementById('msg').textContent = ['Nice shot! +1', 'Swish! +1', 'Nothing but net! +1', 'Good ball! +1'][Math.floor(Math.random()*4)];
+        spawnParticles(ball.x, ball.y);
+      }
+      if (ball.y > H + 30) {
+        if (!scored) {
+          missFlash = 40;
+          document.getElementById('msg').textContent = ['Miss!', 'Airball!', 'Just off!', 'Try again!'][Math.floor(Math.random()*4)];
+        }
+        resetBall();
+      }
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const pt = particles[i];
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 0.12 * dt; pt.life -= 0.04 * dt;
+      if (pt.life <= 0) { particles.splice(i, 1); continue; }
+      ctx.globalAlpha = pt.life;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = pt.color; ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  drawBallAt(ball.x, ball.y, ball.r, ball.spin, BALL_COLOR, '#8B3A0A');
+
+  if (isDragging && dragStart && dragCur) drawAimLine();
+
+  if (scoreFlash > 0) {
+    scoreFlash -= dt;
+    ctx.globalAlpha = scoreFlash / 60 * 0.5;
+    ctx.fillStyle = '#63C22C';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+  if (missFlash > 0) {
+    missFlash -= dt;
+    ctx.globalAlpha = missFlash / 40 * 0.3;
+    ctx.fillStyle = '#E24B4A';
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+
+  if (state === 'idle') drawIdleScreen();
+  if (state === 'playing') animId = requestAnimationFrame(loop);
+}
+
+function drawBackground() {
+  ctx.fillStyle = '#1A2540';
+  ctx.fillRect(0, 0, W, H);
+  for (let i = 0; i < 40; i++) {
+    const x = (i * 37 + 10) % W;
+    const y = 20 + (i % 5) * 14 + crowdY[i] * 2;
+    ctx.fillStyle = i % 3 === 0 ? '#3A4F8A' : i % 3 === 1 ? '#2C3E70' : '#4A5C9A';
+    ctx.beginPath(); ctx.ellipse(x, y, 10, 14, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#F5D090';
+    ctx.beginPath(); ctx.arc(x, y - 9, 5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#111A30';
+  ctx.fillRect(0, 70, W, H);
+}
+
+function drawCourt() {
+  ctx.fillStyle = '#C8973A';
+  ctx.fillRect(0, 140, W, H - 140);
+  ctx.strokeStyle = '#E8B560';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(20, 155, W - 40, H - 170);
+  ctx.beginPath();
+  ctx.arc(W / 2, 155 + (H - 170) / 2, 60, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W / 2, 155); ctx.lineTo(W / 2, H - 15); ctx.stroke();
+  ctx.fillStyle = '#B8873A';
+  ctx.fillRect(480, 155, 160, 130);
+  ctx.strokeRect(480, 155, 160, 130);
+  ctx.beginPath(); ctx.arc(560, 285, 40, Math.PI, 0); ctx.stroke();
+  const lx = 20, ly = 155, lw = 200, lh = 130;
+  ctx.fillStyle = '#B8873A';
+  ctx.fillRect(lx, ly, lw, lh);
+  ctx.strokeRect(lx, ly, lw, lh);
+  ctx.beginPath(); ctx.arc(lx + lw / 2, ly + lh, 40, 0, Math.PI, true); ctx.stroke();
+  ctx.strokeStyle = 'rgba(232,181,96,0.3)';
+  for (let i = 1; i < 7; i++) {
+    ctx.beginPath(); ctx.moveTo(20, 155 + i * (H - 170) / 7); ctx.lineTo(W - 20, 155 + i * (H - 170) / 7); ctx.stroke();
+  }
+}
+
+function drawHoop() {
+  ctx.strokeStyle = '#888';
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(POLE.x, 140); ctx.lineTo(POLE.x, H); ctx.stroke();
+  ctx.strokeStyle = '#777';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(POLE.x, 140); ctx.lineTo(BACKBOARD.x + BACKBOARD.w, 150); ctx.stroke();
+  ctx.fillStyle = '#DDD';
+  ctx.strokeStyle = '#AAA';
+  ctx.lineWidth = 2;
+  ctx.fillRect(BACKBOARD.x, BACKBOARD.y, BACKBOARD.w, BACKBOARD.h);
+  ctx.strokeRect(BACKBOARD.x, BACKBOARD.y, BACKBOARD.w, BACKBOARD.h);
+  ctx.strokeStyle = '#E05C0A';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(BACKBOARD.x + 1, BACKBOARD.y + 20, BACKBOARD.w - 2, 28);
+  ctx.strokeStyle = HOOP_COLOR;
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(HOOP.x, HOOP.y, HOOP.r, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = NET_COLOR;
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const nx = HOOP.x + Math.cos(angle) * HOOP.r;
+    const ny = HOOP.y + Math.sin(angle) * HOOP.r;
+    ctx.beginPath(); ctx.moveTo(nx, ny);
+    ctx.lineTo(HOOP.x + Math.cos(angle) * (HOOP.r * 0.4), ny + 30);
+    ctx.stroke();
+  }
+  for (let j = 1; j <= 3; j++) {
+    const ny = HOOP.y + j * 10;
+    ctx.beginPath(); ctx.arc(HOOP.x, ny, HOOP.r * (1 - j * 0.1), 0.15, Math.PI - 0.15); ctx.stroke();
+  }
+}
+
+function drawBallAt(x, y, r, spin, col, darkCol) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(spin);
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = col; ctx.fill();
+  ctx.strokeStyle = darkCol; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = darkCol; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.9, -0.4, 0.4); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.9, Math.PI - 0.4, Math.PI + 0.4); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
+  ctx.restore();
+}
+
+function drawAimLine() {
+  const dx = dragStart.x - dragCur.x;
+  const dy = dragStart.y - dragCur.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  const power = Math.min(dist / 120, 1);
+  const vx = dx * 0.22 * power * (1 + power * 0.5);
+  const vy = dy * 0.22 * power * (1 + power * 0.5);
+  ctx.save();
+  ctx.setLineDash([5, 7]);
+  ctx.strokeStyle = 'rgba(255,220,80,0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  let px = ball.x, py = ball.y, pvx = vx, pvy = vy;
+  ctx.moveTo(px, py);
+  for (let i = 0; i < 20; i++) {
+    pvy += 0.42; px += pvx; py += pvy;
+    if (py > H) break;
+    ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+  ctx.beginPath(); ctx.moveTo(dragStart.x, dragStart.y); ctx.lineTo(dragCur.x, dragCur.y);
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1.5; ctx.stroke();
+}
+
+function drawIdleScreen() {
+  ctx.fillStyle = 'rgba(10,15,35,0.6)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#FFF';
+  ctx.font = '500 32px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('Basketball', W / 2, H / 2 - 30);
+  ctx.font = '400 16px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.fillText('Click "New Game" to start', W / 2, H / 2 + 10);
+  ctx.textAlign = 'left';
+}
+
+drawBackground(); drawCourt(); drawHoop();
+drawBallAt(ball.x, ball.y, ball.r, 0, BALL_COLOR, '#8B3A0A');
+drawIdleScreen();
+</script>
+</body>
+</html>
