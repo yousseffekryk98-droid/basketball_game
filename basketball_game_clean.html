@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Basketball Game</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: #111827;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 20px;
+      font-family: system-ui, sans-serif;
+    }
+
+    #game-container {
+      width: 100%;
+      max-width: 680px;
+    }
+
+    #canvas {
+      width: 100%;
+      border-radius: 12px;
+      display: block;
+      cursor: crosshair;
+      border: 1px solid #2a3a5a;
+    }
+
+    #ui {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 4px 4px;
+    }
+
+    .score-box {
+      text-align: center;
+    }
+
+    .score-label {
+      font-size: 11px;
+      color: #888;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .score-val {
+      font-size: 28px;
+      font-weight: 500;
+      color: #fff;
+      line-height: 1.1;
+    }
+
+    #timer-box {
+      text-align: center;
+    }
+
+    #timer {
+      font-size: 22px;
+      font-weight: 500;
+      color: #fff;
+    }
+
+    #period-label {
+      font-size: 11px;
+      color: #888;
+    }
+
+    #msg {
+      text-align: center;
+      font-size: 13px;
+      color: #aaa;
+      min-height: 20px;
+      padding: 4px 0;
+    }
+
+    #controls {
+      display: flex;
+      gap: 8px;
+      justify-content: center;
+      padding: 4px 0 8px;
+    }
+
+    button {
+      font-size: 13px;
+      padding: 6px 18px;
+      border-radius: 8px;
+      border: 1px solid #444;
+      background: transparent;
+      color: #ddd;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover {
+      background: #2a2a2a;
+    }
+
+    #power-bar-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 0;
+    }
+
+    #power-bar-wrap label {
+      font-size: 12px;
+      color: #888;
+      white-space: nowrap;
+    }
+
+    #power-track {
+      flex: 1;
+      height: 6px;
+      background: #222;
+      border-radius: 3px;
+      border: 1px solid #333;
+      overflow: hidden;
+    }
+
+    #power-fill {
+      height: 100%;
+      width: 0%;
+      background: #3B6D11;
+      border-radius: 3px;
+      transition: width 0.05s, background 0.05s;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="canvas" width="680" height="360"></canvas>
+    <div id="ui">
+      <div class="score-box">
+        <div class="score-label">You</div>
+        <div class="score-val" id="p1score">0</div>
+      </div>
+      <div id="timer-box">
+        <div id="timer">60</div>
+        <div id="period-label">seconds left</div>
+      </div>
+      <div class="score-box">
+        <div class="score-label">CPU</div>
+        <div class="score-val" id="p2score">0</div>
+      </div>
+    </div>
+    <div id="msg">Click &amp; drag on the ball to shoot — pull back to aim!</div>
+    <div id="power-bar-wrap">
+      <label>Power</label>
+      <div id="power-track">
+        <div id="power-fill"></div>
+      </div>
+    </div>
+    <div id="controls">
+      <button id="btn-start" onclick="gameManager.start()">New Game</button>
+      <button id="btn-pause" onclick="gameManager.togglePause()" style="display: none">Pause</button>
+    </div>
+  </div>
+
+  <script>
+    // ============================================
+    // Game Constants
+    // ============================================
+    const CANVAS_WIDTH = 680;
+    const CANVAS_HEIGHT = 360;
+
+    const HOOP_COLOR = '#E05C0A';
+    const NET_COLOR = '#DDD';
+    const BALL_COLOR = '#E8621A';
+    const BALL_RADIUS = 18;
+
+    const HOOP = { x: 570, y: 150, r: 20 };
+    const BACKBOARD = { x: 618, y: 110, w: 8, h: 70 };
+    const POLE = { x: 638, y: 150, h: 200 };
+
+    const GAME_DURATION = 60; // seconds
+    const GRAVITY = 0.42;
+    const AIR_RESISTANCE = 0.022;
+
+    // ============================================
+    // Physics & Ball Management
+    // ============================================
+    const ballPhysics = {
+      player: {
+        x: 100,
+        y: 270,
+        vx: 0,
+        vy: 0,
+        r: BALL_RADIUS,
+        spin: 0
+      },
+
+      resetPlayerBall() {
+        this.player.x = 100 + Math.random() * 60;
+        this.player.y = 250 + Math.random() * 30;
+        this.player.vx = 0;
+        this.player.vy = 0;
+        this.player.spin = 0;
+      },
+
+      shoot(dragStart, releasePos) {
+        const dx = dragStart.x - releasePos.x;
+        const dy = dragStart.y - releasePos.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 5) return false;
+
+        const power = Math.min(dist / 120, 1);
+        const multiplier = 0.22 * power * (1 + power * 0.5);
+        this.player.vx = dx * multiplier;
+        this.player.vy = dy * multiplier;
+        this.player.spin = this.player.vx * 0.3;
+        return true;
+      },
+
+      updateBall(ball, dt) {
+        ball.vy += GRAVITY * dt;
+        ball.x += ball.vx * dt;
+        ball.y += ball.vy * dt;
+        ball.spin += ball.vx * 0.04;
+      },
+
+      checkHoop(ball, prevY) {
+        const { x: hx, y: hy, r: hr } = HOOP;
+        const rim_left = hx - hr;
+        const rim_right = hx + hr;
+
+        if (prevY <= hy && ball.y >= hy) {
+          if (ball.x > rim_left + ball.r * 0.3 && ball.x < rim_right - ball.r * 0.3) {
+            return true;
+          }
+        }
+        return false;
+      }
+    };
+
+    // ============================================
+    // Game State
+    // ============================================
+    const gameState = {
+      status: 'idle', // 'idle', 'playing', 'ended'
+      playerScore: 0,
+      cpuScore: 0,
+      timeLeft: GAME_DURATION,
+      isPaused: false,
+      ballInFlight: false,
+      ballScored: false,
+
+      reset() {
+        this.playerScore = 0;
+        this.cpuScore = 0;
+        this.timeLeft = GAME_DURATION;
+        this.isPaused = false;
+        this.ballInFlight = false;
+        this.ballScored = false;
+      }
+    };
+
+    // ============================================
+    // Input & Interaction
+    // ============================================
+    const inputManager = {
+      isDragging: false,
+      dragStart: null,
+      dragCur: null,
+      powerPct: 0,
+
+      canvasPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const scale = rect.width / CANVAS_WIDTH;
+        const cx = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+        const cy = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+        return { x: cx / scale, y: cy / scale };
+      },
+
+      startDrag(pos) {
+        if (
+          gameState.status !== 'playing' ||
+          gameState.isPaused ||
+          gameState.ballInFlight
+        ) return;
+
+        const dx = pos.x - ballPhysics.player.x;
+        const dy = pos.y - ballPhysics.player.y;
+        if (dx * dx + dy * dy < (BALL_RADIUS + 10) * (BALL_RADIUS + 10)) {
+          this.isDragging = true;
+          this.dragStart = { x: ballPhysics.player.x, y: ballPhysics.player.y };
+          this.dragCur = { x: pos.x, y: pos.y };
+        }
+      },
+
+      updateDrag(pos) {
+        if (!this.isDragging) return;
+
+        this.dragCur = pos;
+        const dx = this.dragStart.x - pos.x;
+        const dy = this.dragStart.y - pos.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        this.powerPct = Math.min(1, dist / 120);
+        uiManager.updatePowerBar(this.powerPct);
+      },
+
+      endDrag(pos) {
+        if (!this.isDragging) return;
+        this.isDragging = false;
+
+        if (ballPhysics.shoot(this.dragStart, pos)) {
+          gameState.ballInFlight = true;
+          gameState.ballScored = false;
+        }
+
+        this.powerPct = 0;
+        uiManager.updatePowerBar(0);
+      },
+
+      cancel() {
+        this.isDragging = false;
+        this.powerPct = 0;
+        uiManager.updatePowerBar(0);
+      }
+    };
+
+    // ============================================
+    // UI Manager
+    // ============================================
+    const uiManager = {
+      updateScore(playerScore, cpuScore) {
+        document.getElementById('p1score').textContent = playerScore;
+        document.getElementById('p2score').textContent = cpuScore;
+      },
+
+      updateTimer(timeLeft) {
+        document.getElementById('timer').textContent = timeLeft;
+      },
+
+      setMessage(msg) {
+        document.getElementById('msg').textContent = msg;
+      },
+
+      updatePowerBar(pct) {
+        const fill = document.getElementById('power-fill');
+        fill.style.width = pct * 100 + '%';
+        if (pct < 0.4) fill.style.background = '#3B6D11';
+        else if (pct < 0.75) fill.style.background = '#BA7517';
+        else fill.style.background = '#A32D2D';
+      },
+
+      showPauseBtn(show) {
+        document.getElementById('btn-pause').style.display = show ? '' : 'none';
+      },
+
+      getPauseBtn() {
+        return document.getElementById('btn-pause');
+      }
+    };
+
+    // ============================================
+    // Rendering
+    // ============================================
+    const renderer = {
+      canvas: document.getElementById('canvas'),
+      ctx: null,
+
+      initialize() {
+        this.ctx = this.canvas.getContext('2d');
+      },
+
+      clear() {
+        this.ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      },
+
+      drawBackground(crowdY) {
+        this.ctx.fillStyle = '#1A2540';
+        this.ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        for (let i = 0; i < 40; i++) {
+          const x = (i * 37 + 10) % CANVAS_WIDTH;
+          const y = 20 + (i % 5) * 14 + crowdY[i] * 2;
+          this.ctx.fillStyle =
+            i % 3 === 0
+              ? '#3A4F8A'
+              : i % 3 === 1
+              ? '#2C3E70'
+              : '#4A5C9A';
+          this.ctx.beginPath();
+          this.ctx.ellipse(x, y, 10, 14, 0, 0, Math.PI * 2);
+          this.ctx.fill();
+
+          this.ctx.fillStyle = '#F5D090';
+          this.ctx.beginPath();
+          this.ctx.arc(x, y - 9, 5, 0, Math.PI * 2);
+          this.ctx.fill();
+        }
+
+        this.ctx.fillStyle = '#111A30';
+        this.ctx.fillRect(0, 70, CANVAS_WIDTH, CANVAS_HEIGHT);
+      },
+
+      drawCourt() {
+        const ctx = this.ctx;
+        ctx.fillStyle = '#C8973A';
+        ctx.fillRect(0, 140, CANVAS_WIDTH, CANVAS_HEIGHT - 140);
+        ctx.strokeStyle = '#E8B560';
+        ctx.lineWidth = 2;
+
+        // Court border
+        ctx.strokeRect(20, 155, CANVAS_WIDTH - 40, CANVAS_HEIGHT - 170);
+
+        // Center circle
+        ctx.beginPath();
+        ctx.arc(
+          CANVAS_WIDTH / 2,
+          155 + (CANVAS_HEIGHT - 170) / 2,
+          60,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+
+        // Center line
+        ctx.beginPath();
+        ctx.moveTo(CANVAS_WIDTH / 2, 155);
+        ctx.lineTo(CANVAS_WIDTH / 2, CANVAS_HEIGHT - 15);
+        ctx.stroke();
+
+        // Right lane
+        ctx.fillStyle = '#B8873A';
+        ctx.fillRect(480, 155, 160, 130);
+        ctx.strokeRect(480, 155, 160, 130);
+        ctx.beginPath();
+        ctx.arc(560, 285, 40, Math.PI, 0);
+        ctx.stroke();
+
+        // Left lane
+        ctx.fillStyle = '#B8873A';
+        ctx.fillRect(20, 155, 200, 130);
+        ctx.strokeRect(20, 155, 200, 130);
+        ctx.beginPath();
+        ctx.arc(120, 285, 40, 0, Math.PI, true);
+        ctx.stroke();
+
+        // Court lines
+        ctx.strokeStyle = 'rgba(232,181,96,0.3)';
+        for (let i = 1; i < 7; i++) {
+          ctx.beginPath();
+          ctx.moveTo(20, 155 + (i * (CANVAS_HEIGHT - 170)) / 7);
+          ctx.lineTo(CANVAS_WIDTH - 20, 155 + (i * (CANVAS_HEIGHT - 170)) / 7);
+          ctx.stroke();
+        }
+      },
+
+      drawHoop() {
+        const ctx = this.ctx;
+
+        // Pole
+        ctx.strokeStyle = '#888';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(POLE.x, 140);
+        ctx.lineTo(POLE.x, CANVAS_HEIGHT);
+        ctx.stroke();
+
+        // Support
+        ctx.strokeStyle = '#777';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(POLE.x, 140);
+        ctx.lineTo(BACKBOARD.x + BACKBOARD.w, 150);
+        ctx.stroke();
+
+        // Backboard
+        ctx.fillStyle = '#DDD';
+        ctx.strokeStyle = '#AAA';
+        ctx.lineWidth = 2;
+        ctx.fillRect(BACKBOARD.x, BACKBOARD.y, BACKBOARD.w, BACKBOARD.h);
+        ctx.strokeRect(BACKBOARD.x, BACKBOARD.y, BACKBOARD.w, BACKBOARD.h);
+
+        // Target region
+        ctx.strokeStyle = '#E05C0A';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(
+          BACKBOARD.x + 1,
+          BACKBOARD.y + 20,
+          BACKBOARD.w - 2,
+          28
+        );
+
+        // Hoop
+        ctx.strokeStyle = HOOP_COLOR;
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(HOOP.x, HOOP.y, HOOP.r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Net
+        ctx.strokeStyle = NET_COLOR;
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 8; i++) {
+          const angle = (i / 8) * Math.PI * 2;
+          const nx = HOOP.x + Math.cos(angle) * HOOP.r;
+          const ny = HOOP.y + Math.sin(angle) * HOOP.r;
+          ctx.beginPath();
+          ctx.moveTo(nx, ny);
+          ctx.lineTo(
+            HOOP.x + Math.cos(angle) * (HOOP.r * 0.4),
+            ny + 30
+          );
+          ctx.stroke();
+        }
+
+        for (let j = 1; j <= 3; j++) {
+          const ny = HOOP.y + j * 10;
+          ctx.beginPath();
+          ctx.arc(HOOP.x, ny, HOOP.r * (1 - j * 0.1), 0.15, Math.PI - 0.15);
+          ctx.stroke();
+        }
+      },
+
+      drawBall(x, y, r, spin, color, darkColor) {
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(spin);
+
+        // Main ball
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+
+        // Outline
+        ctx.strokeStyle = darkColor;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Seams
+        ctx.strokeStyle = darkColor;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-r, 0);
+        ctx.lineTo(r, 0);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, -0.4, 0.4);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, Math.PI - 0.4, Math.PI + 0.4);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0, -r);
+        ctx.lineTo(0, r);
+        ctx.stroke();
+
+        ctx.restore();
+      },
+
+      drawAimLine(dragStart, dragCur, ball) {
+        const ctx = this.ctx;
+        const dx = dragStart.x - dragCur.x;
+        const dy = dragStart.y - dragCur.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const power = Math.min(dist / 120, 1);
+        const vx = dx * 0.22 * power * (1 + power * 0.5);
+        const vy = dy * 0.22 * power * (1 + power * 0.5);
+
+        ctx.save();
+        ctx.setLineDash([5, 7]);
+        ctx.strokeStyle = 'rgba(255,220,80,0.7)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        let px = ball.x;
+        let py = ball.y;
+        let pvx = vx;
+        let pvy = vy;
+        ctx.moveTo(px, py);
+
+        for (let i = 0; i < 20; i++) {
+          pvy += GRAVITY;
+          px += pvx;
+          py += pvy;
+          if (py > CANVAS_HEIGHT) break;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.moveTo(dragStart.x, dragStart.y);
+        ctx.lineTo(dragCur.x, dragCur.y);
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      },
+
+      drawParticles(particles) {
+        const ctx = this.ctx;
+        for (const pt of particles) {
+          ctx.globalAlpha = pt.life;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = pt.color;
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      },
+
+      drawFlash(type, intensity) {
+        const ctx = this.ctx;
+        ctx.globalAlpha = intensity;
+        ctx.fillStyle = type === 'score' ? '#63C22C' : '#E24B4A';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        ctx.globalAlpha = 1;
+      },
+
+      drawIdleScreen() {
+        const ctx = this.ctx;
+        ctx.fillStyle = 'rgba(10,15,35,0.6)';
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        ctx.fillStyle = '#FFF';
+        ctx.font = '500 32px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Basketball', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 30);
+        ctx.font = '400 16px system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fillText(
+          'Click "New Game" to start',
+          CANVAS_WIDTH / 2,
+          CANVAS_HEIGHT / 2 + 10
+        );
+        ctx.textAlign = 'left';
+      }
+    };
+
+    // ============================================
+    // CPU AI
+    // ============================================
+    const cpuAI = {
+      balls: [],
+      timer: 0,
+      interval: 80,
+
+      spawn() {
+        if (
+          gameState.status !== 'playing' ||
+          gameState.isPaused
+        ) return;
+
+        const startX = 80 + Math.random() * 100;
+        const startY = 240 + Math.random() * 40;
+        const dist = HOOP.x - startX;
+        const randness = (Math.random() - 0.5) * 0.3;
+        const vx = dist * AIR_RESISTANCE + randness * dist * 0.015;
+        const vy = -9.5 - Math.random() * 2.5 + randness * 3;
+
+        this.balls.push({
+          x: startX,
+          y: startY,
+          vx,
+          vy,
+          r: 14,
+          spin: 0,
+          scored: false
+        });
+      },
+
+      update(dt) {
+        this.timer += dt;
+        if (this.timer >= this.interval) {
+          this.timer = 0;
+          this.interval = 90 + Math.random() * 60;
+          this.spawn();
+        }
+
+        for (let i = this.balls.length - 1; i >= 0; i--) {
+          const ball = this.balls[i];
+          const prevY = ball.y;
+
+          ballPhysics.updateBall(ball, dt);
+
+          if (
+            !ball.scored &&
+            ballPhysics.checkHoop(ball, prevY)
+          ) {
+            ball.scored = true;
+            gameState.cpuScore++;
+            uiManager.updateScore(
+              gameState.playerScore,
+              gameState.cpuScore
+            );
+            particles.spawnAt(ball.x, ball.y);
+          }
+
+          if (ball.y > CANVAS_HEIGHT + 30 || ball.x > CANVAS_WIDTH + 30) {
+            this.balls.splice(i, 1);
+          }
+        }
+      },
+
+      draw() {
+        for (const ball of this.balls) {
+          renderer.drawBall(
+            ball.x,
+            ball.y,
+            ball.r,
+            ball.spin,
+            '#3B6D11',
+            '#1A3A11'
+          );
+        }
+      },
+
+      reset() {
+        this.balls = [];
+        this.timer = 0;
+        this.interval = 80;
+      }
+    };
+
+    // ============================================
+    // Particle System
+    // ============================================
+    const particles = {
+      list: [],
+
+      spawnAt(x, y) {
+        const colors = ['#E8621A', '#F0A050', '#FFE080', '#E05C0A'];
+        for (let i = 0; i < 18; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 1.5 + Math.random() * 3;
+          this.list.push({
+            x,
+            y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 1,
+            life: 1,
+            color: colors[Math.floor(Math.random() * colors.length)]
+          });
+        }
+      },
+
+      update(dt) {
+        for (let i = this.list.length - 1; i >= 0; i--) {
+          const pt = this.list[i];
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vy += 0.12 * dt;
+          pt.life -= 0.04 * dt;
+
+          if (pt.life <= 0) {
+            this.list.splice(i, 1);
+          }
+        }
+      },
+
+      reset() {
+        this.list = [];
+      }
+    };
+
+    // ============================================
+    // Game Manager
+    // ============================================
+    const gameManager = {
+      timerInterval: null,
+      animationId: null,
+      lastTs: 0,
+      scoreFlash: 0,
+      missFlash: 0,
+      crowdY: [],
+
+      initialize() {
+        renderer.initialize();
+        for (let i = 0; i < 40; i++) {
+          this.crowdY.push(Math.random() * 10);
+        }
+        this.draw();
+      },
+
+      start() {
+        gameState.reset();
+        ballPhysics.resetPlayerBall();
+        cpuAI.reset();
+        particles.reset();
+
+        gameState.status = 'playing';
+        uiManager.updateScore(0, 0);
+        uiManager.updateTimer(GAME_DURATION);
+        uiManager.setMessage('Click & drag on the ball to shoot!');
+        uiManager.showPauseBtn(true);
+
+        clearInterval(this.timerInterval);
+        this.timerInterval = setInterval(() => {
+          if (gameState.isPaused) return;
+          gameState.timeLeft--;
+          uiManager.updateTimer(gameState.timeLeft);
+          if (gameState.timeLeft <= 0) this.end();
+        }, 1000);
+
+        this.lastTs = 0;
+        cancelAnimationFrame(this.animationId);
+        this.animationId = requestAnimationFrame((ts) => this.loop(ts));
+      },
+
+      togglePause() {
+        gameState.isPaused = !gameState.isPaused;
+        const btn = uiManager.getPauseBtn();
+        btn.textContent = gameState.isPaused ? 'Resume' : 'Pause';
+
+        if (!gameState.isPaused) {
+          this.lastTs = 0;
+          this.animationId = requestAnimationFrame((ts) => this.loop(ts));
+        }
+      },
+
+      end() {
+        clearInterval(this.timerInterval);
+        gameState.status = 'idle';
+
+        let message;
+        if (gameState.playerScore > gameState.cpuScore) {
+          message = `Game over! You win! 🏆 (You ${gameState.playerScore} – CPU ${gameState.cpuScore})`;
+        } else if (gameState.playerScore < gameState.cpuScore) {
+          message = `Game over! CPU wins! (You ${gameState.playerScore} – CPU ${gameState.cpuScore})`;
+        } else {
+          message = `Game over! It's a tie! (You ${gameState.playerScore} – CPU ${gameState.cpuScore})`;
+        }
+
+        uiManager.setMessage(message);
+        uiManager.showPauseBtn(false);
+        cancelAnimationFrame(this.animationId);
+      },
+
+      update(dt) {
+        if (gameState.status !== 'playing') return;
+
+        // Update CPU
+        cpuAI.update(dt);
+
+        // Update player ball
+        if (gameState.ballInFlight) {
+          const prevY = ballPhysics.player.y;
+          ballPhysics.updateBall(ballPhysics.player, dt);
+
+          if (
+            !gameState.ballScored &&
+            ballPhysics.checkHoop(ballPhysics.player, prevY)
+          ) {
+            gameState.ballScored = true;
+            gameState.playerScore++;
+            this.scoreFlash = 60;
+            uiManager.updateScore(
+              gameState.playerScore,
+              gameState.cpuScore
+            );
+
+            const messages = [
+              'Nice shot! +1',
+              'Swish! +1',
+              'Nothing but net! +1',
+              'Good ball! +1'
+            ];
+            uiManager.setMessage(
+              messages[Math.floor(Math.random() * messages.length)]
+            );
+            particles.spawnAt(ballPhysics.player.x, ballPhysics.player.y);
+          }
+
+          if (ballPhysics.player.y > CANVAS_HEIGHT + 30) {
+            if (!gameState.ballScored) {
+              this.missFlash = 40;
+              const missMessages = ['Miss!', 'Airball!', 'Just off!', 'Try again!'];
+              uiManager.setMessage(
+                missMessages[Math.floor(Math.random() * missMessages.length)]
+              );
+            }
+            gameState.ballInFlight = false;
+            ballPhysics.resetPlayerBall();
+          }
+        }
+
+        // Update particles
+        particles.update(dt);
+      },
+
+      draw() {
+        renderer.clear();
+        renderer.drawBackground(this.crowdY);
+        renderer.drawCourt();
+        renderer.drawHoop();
+
+        if (gameState.status === 'playing') {
+          cpuAI.draw();
+          particles.list.length > 0 && renderer.drawParticles(particles.list);
+        }
+
+        renderer.drawBall(
+          ballPhysics.player.x,
+          ballPhysics.player.y,
+          ballPhysics.player.r,
+          ballPhysics.player.spin,
+          BALL_COLOR,
+          '#8B3A0A'
+        );
+
+        if (inputManager.isDragging && inputManager.dragStart) {
+          renderer.drawAimLine(
+            inputManager.dragStart,
+            inputManager.dragCur,
+            ballPhysics.player
+          );
+        }
+
+        if (this.scoreFlash > 0) {
+          this.scoreFlash -= 1;
+          renderer.drawFlash('score', (this.scoreFlash / 60) * 0.5);
+        }
+
+        if (this.missFlash > 0) {
+          this.missFlash -= 1;
+          renderer.drawFlash('miss', (this.missFlash / 40) * 0.3);
+        }
+
+        if (gameState.status === 'idle') {
+          renderer.drawIdleScreen();
+        }
+      },
+
+      loop(ts) {
+        if (gameState.isPaused) return;
+
+        const dt = this.lastTs ? Math.min((ts - this.lastTs) / 16.67, 3) : 1;
+        this.lastTs = ts;
+
+        this.update(dt);
+        this.draw();
+
+        if (gameState.status === 'playing') {
+          this.animationId = requestAnimationFrame((ts) => this.loop(ts));
+        }
+      }
+    };
+
+    // ============================================
+    // Event Listeners
+    // ============================================
+    renderer.canvas.addEventListener('mousedown', (e) => {
+      inputManager.startDrag(inputManager.canvasPos(e));
+    });
+
+    renderer.canvas.addEventListener('mousemove', (e) => {
+      inputManager.updateDrag(inputManager.canvasPos(e));
+    });
+
+    renderer.canvas.addEventListener('mouseup', (e) => {
+      inputManager.endDrag(inputManager.canvasPos(e));
+    });
+
+    renderer.canvas.addEventListener('mouseleave', () => {
+      inputManager.cancel();
+    });
+
+    renderer.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        if (e.touches[0]) {
+          inputManager.startDrag(inputManager.canvasPos(e));
+        }
+      },
+      { passive: false }
+    );
+
+    renderer.canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        e.preventDefault();
+        if (e.touches[0]) {
+          inputManager.updateDrag(inputManager.canvasPos(e));
+        }
+      },
+      { passive: false }
+    );
+
+    renderer.canvas.addEventListener(
+      'touchend',
+      (e) => {
+        e.preventDefault();
+        if (e.changedTouches[0]) {
+          inputManager.endDrag(inputManager.canvasPos(e));
+        }
+      },
+      { passive: false }
+    );
+
+    // ============================================
+    // Initialization
+    // ============================================
+    gameManager.initialize();
+  </script>
+</body>
+</html>
